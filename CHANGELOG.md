@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Add ParseSort for JMAP comparators and the Quota and Blob capability URIs.
+
 Add ParseFilter and Filter.Match for bounded, typed query filters (RFC 8620).
 
 Prepare PushVerification and StateChange POST requests with optional

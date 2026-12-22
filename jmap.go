@@ -18,6 +18,8 @@ const (
 	Core       = "urn:ietf:params:jmap:core"
 	Mail       = "urn:ietf:params:jmap:mail"
 	Submission = "urn:ietf:params:jmap:submission"
+	Quota      = "urn:ietf:params:jmap:quota"
+	Blob       = "urn:ietf:params:jmap:blob"
 	Vacation   = "urn:ietf:params:jmap:vacationresponse"
 )
 

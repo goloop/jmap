@@ -31,6 +31,16 @@ operator matches if none of its children match. Empty AND and NOT match,
 and empty OR does not. The parser also exposes the tree for backends that
 evaluate the conditions directly in their store.
 
+## Sorting
+
+Use `ParseSort(call.Args["sort"], 0)` for the shared syntax in RFC 8620.
+The default limit is 16 comparators. Validate each property and any extra
+`Arguments` against the method. Ignore the collation for numbers, booleans
+and dates. A final comparison by object ID keeps page boundaries stable.
+
+`Quota` (RFC 9425) and `Blob` (RFC 9404) are capability identifiers. They
+are only advertised and handled when enabled by the application.
+
 ## Bounds
 
 By default the request is limited to 1 MiB and 16 calls. Keep responses and
