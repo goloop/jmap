@@ -11,6 +11,7 @@
 - **Result references** with JSON Pointer, array traversal and flattening.
 - **Query filters** with bounded AND, OR and NOT trees and typed conditions.
 - **Sorting** with validated comparator lists and type-specific arguments.
+- **Blobs** with range selection, digest properties and validated RFC 9404 upload sources.
 - **Core/echo** and an application callback for registered capabilities.
 - **Push requests** with HTTPS, TTL and optional RFC 8291 encryption.
 

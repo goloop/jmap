@@ -41,6 +41,20 @@ and dates. A final comparison by object ID keeps page boundaries stable.
 `Quota` (RFC 9425) and `Blob` (RFC 9404) are capability identifiers. They
 are only advertised and handled when enabled by the application.
 
+## Blob access
+
+Use `ParseBlobSources` for each Blob/upload creation. Resolve each
+`BlobID` with `Call.Resolve` and check permission before reading. Combine
+sources in order. Reject the creation if `Range.Bounds` reports truncation
+or the assembled size exceeds the storage limit.
+
+For Blob/get, `ParseBlobGet` validates the projection and byte range.
+Use `NeedsData` to skip content reads on metadata-only requests.
+`Result` takes the full size and exactly the selected octets. It reports
+truncation, selects the right text or binary representation and calculates
+only the requested digests. Advertise `BlobDigests()` in the account
+capabilities. Bound read and response costs across the whole batch.
+
 ## Bounds
 
 By default the request is limited to 1 MiB and 16 calls. Keep responses and

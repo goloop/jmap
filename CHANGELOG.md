@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Validate Blob/upload sources and select Blob/get properties and ranges (RFC 9404).
+
 Add ParseSort for JMAP comparators and the Quota and Blob capability URIs.
 
 Add ParseFilter and Filter.Match for bounded, typed query filters (RFC 8620).
