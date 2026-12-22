@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Add ParseFilter and Filter.Match for bounded, typed query filters (RFC 8620).
+
 Prepare PushVerification and StateChange POST requests with optional
 aes128gcm content coding and per-message keys (RFC 8291).
 

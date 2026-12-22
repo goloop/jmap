@@ -17,6 +17,20 @@ IDs in Call.Created. Use Resolve only for properties defined as IDs.
 A batch does not imply a database transaction. Check rights and state
 again before changing a record.
 
+## Query filters
+
+Use `ParseFilter` on the filter value after resolving result references.
+The decoder checks the fields allowed by the current method and returns
+a typed condition. A missing filter is decoded as an empty condition.
+Every branch is validated even when an earlier clause always matches.
+By default the complete tree may contain 64 nodes and 12 levels. Set
+`FilterLimits` to select a smaller budget for an expensive search.
+
+Evaluate `Match` only on objects visible to the current account. A NOT
+operator matches if none of its children match. Empty AND and NOT match,
+and empty OR does not. The parser also exposes the tree for backends that
+evaluate the conditions directly in their store.
+
 ## Bounds
 
 By default the request is limited to 1 MiB and 16 calls. Keep responses and
