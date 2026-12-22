@@ -18,6 +18,7 @@ const (
 	Core       = "urn:ietf:params:jmap:core"
 	Mail       = "urn:ietf:params:jmap:mail"
 	Submission = "urn:ietf:params:jmap:submission"
+	Vacation   = "urn:ietf:params:jmap:vacationresponse"
 )
 
 type Object = map[string]any
