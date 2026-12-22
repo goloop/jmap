@@ -28,8 +28,20 @@ type Call struct {
 	Args Object
 	ID   string
 	// Created maps creation IDs to object IDs. The map is local to a batch.
-	Created map[string]string
-	Using   []string
+	Created  map[string]string
+	Using    []string
+	implicit *[][3]any
+}
+
+// Respond adds an implicit method response after this call's own response.
+// Use it only inside Handle. A failed call discards its implicit responses.
+// At most eight are accepted per call.
+func (c Call) Respond(method string, value Object) bool {
+	if c.implicit == nil || len(*c.implicit) >= 8 || method == "" || value == nil {
+		return false
+	}
+	*c.implicit = append(*c.implicit, [3]any{method, value, c.ID})
+	return true
 }
 
 // Resolve converts a creation reference into an object ID. Unknown
@@ -164,6 +176,8 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 	}
 	for _, call := range calls {
 		var args Object
+		var implicit [][3]any
+		call.implicit = &implicit
 		issue := out.resolve(call.Args, d.MaxResultBytes)
 		if issue == nil {
 			switch {
@@ -183,6 +197,7 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 			continue
 		}
 		out.Responses = append(out.Responses, [3]any{call.Name, args, call.ID})
+		out.Responses = append(out.Responses, implicit...)
 	}
 	return out, nil
 }

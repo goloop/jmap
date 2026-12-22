@@ -24,3 +24,6 @@ property sets bounded in the handler. MaxResultBytes covers reference
 expansion per call. This package implements the request layer of RFC 8620.
 Storage, the session resource, push, files and mail methods belong to the
 application.
+
+Call.Respond appends implicit method responses under the same call ID.
+Use it synchronously, for example after EmailSubmission/set succeeds.

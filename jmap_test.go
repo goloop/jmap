@@ -73,3 +73,19 @@ func FuzzRequest(f *testing.F) {
 		}
 	})
 }
+
+func TestImplicitResponse(t *testing.T) {
+	d := Dispatcher{Handle: func(ctx context.Context, c Call) (Object, *Error) {
+		if !c.Respond("Email/set", Object{"destroyed": []string{"1"}}) {
+			t.Fatal("missing response")
+		}
+		if c.ID == "bad" {
+			return nil, &Error{Type: "notFound"}
+		}
+		return Object{}, nil
+	}}
+	result, p := d.Process(t.Context(), strings.NewReader(`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["EmailSubmission/set",{},"send"],["EmailSubmission/set",{},"bad"]]}`), "v")
+	if p != nil || len(result.Responses) != 3 || result.Responses[1][0] != "Email/set" || result.Responses[1][2] != "send" || result.Responses[2][0] != "error" {
+		t.Fatal(result, p)
+	}
+}
