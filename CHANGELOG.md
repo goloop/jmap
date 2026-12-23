@@ -1,18 +1,19 @@
 # Changelog
 
-## [Unreleased]
+All notable changes to this project will be documented in this file.
 
-Validate Blob/upload sources and select Blob/get properties and ranges (RFC 9404).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Add ParseSort for JMAP comparators and the Quota and Blob capability URIs.
+## [1.0.0] - 2026-12-23
 
-Add ParseFilter and Filter.Match for bounded, typed query filters (RFC 8620).
+First release.
 
-Prepare PushVerification and StateChange POST requests with optional
-aes128gcm content coding and per-message keys (RFC 8291).
-
-`jmap` dispatches JSON Meta Application Protocol method calls with ordered responses, creation IDs and result references.
-
-Return implicit responses in method order with Call.Respond.
-
-Expose the RFC 8621 vacation response capability as `Vacation`.
+### Added
+- Bounded dispatch of JMAP method calls with ordered responses, creation IDs and result references.
+- Implicit responses in method order with `Call.Respond`.
+- `ParseFilter` and `Filter.Match` for bounded, typed query filters (RFC 8620).
+- `ParseSort` for comparators.
+- Blob/upload source validation and Blob/get properties and ranges (RFC 9404).
+- PushVerification and StateChange requests with optional aes128gcm content coding (RFC 8291).
+- Capability URIs for vacation responses, quotas and blobs.
