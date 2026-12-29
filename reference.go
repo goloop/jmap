@@ -45,16 +45,20 @@ func clone(v any, budget *int64) any {
 	case string:
 		*budget -= int64(len(x)) + 2
 	case json.Number:
-		*budget -= int64(len(x))
+		// The zero value of json.Number encodes as 0.
+		*budget -= int64(max(1, len(x)))
 	case Object:
 		if x == nil {
 			*budget -= 4
 			return nil
 		}
-		*budget -= 2
+		*budget -= 2 + int64(max(0, len(x)-1)) // braces and commas
+		if *budget < 0 {
+			return nil
+		}
 		out := make(Object, len(x))
 		for k, item := range x {
-			*budget -= int64(len(k)) + 4
+			*budget -= int64(len(k)) + 3 // key, quotes and colon
 			if *budget < 0 {
 				return nil
 			}
@@ -66,20 +70,26 @@ func clone(v any, budget *int64) any {
 			*budget -= 4
 			return nil
 		}
-		*budget -= 2
+		*budget -= 2 + int64(max(0, len(x)-1)) // brackets and commas
+		if *budget < 0 {
+			return nil
+		}
 		out := make([]any, len(x))
 		for i, item := range x {
-			*budget--
+			out[i] = clone(item, budget)
 			if *budget < 0 {
 				return nil
 			}
-			out[i] = clone(item, budget)
 		}
 		return out
 	case nil:
 		*budget -= 4
-	default:
-		*budget -= 5
+	case bool:
+		if x {
+			*budget -= 4
+		} else {
+			*budget -= 5
+		}
 	}
 	return v
 }

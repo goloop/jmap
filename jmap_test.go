@@ -228,6 +228,34 @@ func TestReferenceKeepsNull(t *testing.T) {
 	}
 }
 
+func TestReferenceBudgetBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		value any
+		size  int64
+	}{
+		{true, 4}, {false, 5}, {nil, 4},
+		{json.Number(""), 1}, {json.Number("-3.50"), 5},
+		{[]any(nil), 4}, {Object(nil), 4}, {[]any{}, 2}, {Object{}, 2},
+		{[]any{"id"}, 6}, {[]string{"id"}, 6},
+		{Object{"v": "x"}, 9}, {Object{"a": true, "b": false}, 20},
+		{[]any{true, []any{"id"}}, 13},
+		// String bytes are counted before escaping, in keys and values.
+		{Object{"\n": "\""}, 9}, {"é", 4},
+	} {
+		responses := [][3]any{{"A/get", Object{"v": tc.value}, "a"}}
+		for _, limit := range []int64{tc.size, tc.size - 1} {
+			args := Object{"#x": Object{"resultOf": "a", "name": "A/get", "path": "/v"}}
+			e := references{}.resolve(responses, args, limit)
+			if limit == tc.size && e != nil {
+				t.Errorf("%#v: limit %d rejected: %v", tc.value, limit, e)
+			}
+			if limit < tc.size && (e == nil || e.Type != "invalidResultReference") {
+				t.Errorf("%#v: limit %d returned %v, want invalidResultReference", tc.value, limit, e)
+			}
+		}
+	}
+}
+
 // The budget counts the values put in place of references. It depends on
 // neither the Go types of a response nor the order the references are taken.
 func TestReferenceBudgetIsStable(t *testing.T) {
