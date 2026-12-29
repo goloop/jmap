@@ -8,12 +8,23 @@ capability use inside Handle for each call. A Problem aborts the whole
 request before any calls. Otherwise return Response as JSON. Core/echo
 is built in. A nil result and nil error signals an unknown method.
 
+The envelope is read strictly. Property names are case-sensitive, and a
+repeated `using`, `methodCalls` or `createdIds` is rejected as notJSON, so
+no two parsers can disagree about the calls in a request. Unknown top-level
+properties are ignored. A request need not list the core capability.
+Core/echo is answered only when it does. Check `Call.Using` in Handle
+before serving a method of any other capability. Problems carry status
+400, or 413 for a request over MaxBytes.
+
 ## Method arguments
 
 Call.Args uses JSON types, including json.Number for numbers. Top-level
 keys beginning with # are replaced using results from earlier calls.
 References accept RFC 6901 escapes and the JMAP array wildcard. Store new
 IDs in Call.Created. Use Resolve only for properties defined as IDs.
+A referenced value is copied, so a handler may alter its arguments without
+changing an earlier response. One response read by several calls is
+converted once per request.
 A batch does not imply a database transaction. Check rights and state
 again before changing a record.
 
@@ -59,7 +70,7 @@ capabilities. Bound read and response costs across the whole batch.
 
 By default the request is limited to 1 MiB and 16 calls. Keep responses and
 property sets bounded in the handler. MaxResultBytes covers reference
-expansion per call. This package implements the request layer of RFC 8620.
+expansion per call, counted on the encoded size without string escapes. This package implements the request layer of RFC 8620.
 Storage, the session resource, push delivery, files and mail methods belong to the
 application.
 

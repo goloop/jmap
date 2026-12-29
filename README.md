@@ -65,6 +65,6 @@ Before submitting a change, run `go test -race ./...`, `go vet ./...` and `gofmt
 
 MIT - [LICENSE](LICENSE).
 
-## Release v1.0.0
+## Release v1.0.1
 
-First release.
+Reads the request envelope strictly, no longer demands the core capability and resolves result references faster.

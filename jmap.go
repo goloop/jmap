@@ -89,7 +89,7 @@ type Problem struct {
 func problem(code string) *Problem {
 	return &Problem{Type: "urn:ietf:params:jmap:error:" + code, Status: 400}
 }
-func limit(name string) *Problem { p := problem("limit"); p.Limit = name; p.Status = 413; return p }
+func limit(name string) *Problem { p := problem("limit"); p.Limit = name; return p }
 
 // Handler returns a JSON object or a method error. Returning both nil signals
 // an unsupported method. Do not write credentials into error descriptions.
@@ -112,13 +112,69 @@ type Response struct {
 }
 
 type request struct {
-	Using   []string            `json:"using"`
-	Methods [][]json.RawMessage `json:"methodCalls"`
-	Created map[string]string   `json:"createdIds"`
+	Using   []string
+	Methods [][]json.RawMessage
+	Created map[string]string
+}
+
+// envelope reads the top-level object in one pass. Property names are
+// matched exactly, and a repeated name is rejected as required by I-JSON:
+// two parsers must never see two different lists of calls.
+func envelope(b []byte) (request, *Problem) {
+	var req request
+	dec := json.NewDecoder(bytes.NewReader(b))
+	first, err := dec.Token()
+	if err != nil {
+		return req, problem("notJSON")
+	}
+	if first != json.Delim('{') {
+		if json.Valid(b) {
+			return req, problem("notRequest")
+		}
+		return req, problem("notJSON")
+	}
+	var using, methods, created, mismatch bool
+	for dec.More() {
+		key, err := dec.Token()
+		name, isName := key.(string)
+		var raw json.RawMessage
+		if err != nil || !isName || dec.Decode(&raw) != nil {
+			return req, problem("notJSON")
+		}
+		var seen *bool
+		var into any
+		switch name {
+		case "using":
+			seen, into = &using, &req.Using
+		case "methodCalls":
+			seen, into = &methods, &req.Methods
+		case "createdIds":
+			seen, into = &created, &req.Created
+		default:
+			continue
+		}
+		if *seen {
+			return req, problem("notJSON")
+		}
+		*seen = true
+		mismatch = mismatch || json.Unmarshal(raw, into) != nil
+	}
+	if _, err = dec.Token(); err != nil {
+		return req, problem("notJSON")
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return req, problem("notJSON")
+	}
+	if mismatch || req.Using == nil || req.Methods == nil {
+		return req, problem("notRequest")
+	}
+	return req, nil
 }
 
 // Process reads a single JSON envelope. Request errors precede all method
-// dispatch. The state value is the session configuration state.
+// dispatch. The state value is the session configuration state. A request
+// need not name the core capability. Core/echo is answered only when it
+// does. Check Call.Using in Handle for every other method.
 func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Response, *Problem) {
 	if d.MaxBytes <= 0 || d.MaxBytes > 1<<30 {
 		d.MaxBytes = 1 << 20
@@ -131,14 +187,16 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 	}
 	b, err := io.ReadAll(io.LimitReader(r, d.MaxBytes+1))
 	if int64(len(b)) > d.MaxBytes {
-		return Response{}, limit("maxSizeRequest")
+		p := limit("maxSizeRequest")
+		p.Status = 413
+		return Response{}, p
 	}
-	if err != nil || !utf8.Valid(b) || !json.Valid(b) {
+	if err != nil || !utf8.Valid(b) {
 		return Response{}, problem("notJSON")
 	}
-	var req request
-	if json.Unmarshal(b, &req) != nil || req.Using == nil || req.Methods == nil {
-		return Response{}, problem("notRequest")
+	req, issue := envelope(b)
+	if issue != nil {
+		return Response{}, issue
 	}
 	if len(req.Methods) > d.MaxCalls {
 		return Response{}, limit("maxCallsInRequest")
@@ -148,9 +206,7 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 			return Response{}, problem("unknownCapability")
 		}
 	}
-	if !slices.Contains(req.Using, Core) {
-		return Response{}, problem("unknownCapability")
-	}
+	core := slices.Contains(req.Using, Core)
 	out := Response{State: state, Responses: make([][3]any, 0, len(req.Methods))}
 	created := maps.Clone(req.Created)
 	if created == nil {
@@ -177,16 +233,17 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 		call.Created = created
 		call.Using = req.Using
 	}
+	refs := references{}
 	for _, call := range calls {
 		var args Object
 		var implicit [][3]any
 		call.implicit = &implicit
-		issue := out.resolve(call.Args, d.MaxResultBytes)
+		issue := refs.resolve(out.Responses, call.Args, d.MaxResultBytes)
 		if issue == nil {
 			switch {
 			case ctx.Err() != nil:
 				issue = &Error{Type: "serverUnavailable"}
-			case call.Name == "Core/echo":
+			case call.Name == "Core/echo" && core:
 				args = call.Args
 			case d.Handle != nil:
 				args, issue = d.Handle(ctx, call)

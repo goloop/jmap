@@ -70,6 +70,9 @@ func FuzzRequest(f *testing.F) {
 			if _, err := json.Marshal(resp); err != nil {
 				t.Fatal(err)
 			}
+			if !json.Valid([]byte(s)) {
+				t.Fatal("accepted malformed JSON")
+			}
 		}
 	})
 }
@@ -87,5 +90,109 @@ func TestImplicitResponse(t *testing.T) {
 	result, p := d.Process(t.Context(), strings.NewReader(`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["EmailSubmission/set",{},"send"],["EmailSubmission/set",{},"bad"]]}`), "v")
 	if p != nil || len(result.Responses) != 3 || result.Responses[1][0] != "Email/set" || result.Responses[1][2] != "send" || result.Responses[2][0] != "error" {
 		t.Fatal(result, p)
+	}
+}
+
+func TestEnvelope(t *testing.T) {
+	called := 0
+	d := Dispatcher{Capabilities: []string{Mail}, MaxCalls: 2, Handle: func(_ context.Context, c Call) (Object, *Error) {
+		called++
+		if c.Name == "Email/get" && slices.Contains(c.Using, Mail) {
+			return Object{}, nil
+		}
+		return nil, nil
+	}}
+	problems := map[string]string{
+		`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{},"a"]],"methodCalls":[]}`: "notJSON",
+		`{"using":["urn:ietf:params:jmap:core"],"using":[],"methodCalls":[]}`:                           "notJSON",
+		`{"using":[],"methodCalls":[]} {}`:                                                              "notJSON",
+		`{"using":[],"methodCalls":[],}`:                                                                "notJSON",
+		`{"using":[] "methodCalls":[]}`:                                                                 "notJSON",
+		"{\"using\":[\"\xff\"],\"methodCalls\":[]}":                                                     "notJSON",
+		`{"USING":["urn:ietf:params:jmap:core"],"methodcalls":[]}`:                                      "notRequest",
+		`{"using":null,"methodCalls":[]}`:                                                               "notRequest",
+		`{"using":[1],"methodCalls":[]}`:                                                                "notRequest",
+		`{"using":[],"methodCalls":[],"createdIds":{"a":"not valid"}}`:                                  "notRequest",
+		`"text"`: "notRequest",
+		`{"using":["urn:example:unknown"],"methodCalls":[]}`:                  "unknownCapability",
+		`{"using":[],"methodCalls":[["a",{},"1"],["a",{},"2"],["a",{},"3"]]}`: "limit",
+	}
+	for body, want := range problems {
+		_, p := d.Process(t.Context(), strings.NewReader(body), "s")
+		if p == nil || p.Type != "urn:ietf:params:jmap:error:"+want || p.Status != 400 {
+			t.Fatalf("%s: %+v", body, p)
+		}
+	}
+	// The core capability is optional. Only its own method depends on it.
+	out, p := d.Process(t.Context(), strings.NewReader(` { "using" : ["urn:ietf:params:jmap:mail"] , "other" : {"x":[1]} , "methodCalls" : [ [ "Email/get" , {} , "a" ] , ["Core/echo",{},"b"] ] } `), "s")
+	if p != nil || len(out.Responses) != 2 || out.Responses[0][0] != "Email/get" || out.Responses[1][0] != "error" || called != 2 {
+		t.Fatal(out, p)
+	}
+	d.MaxBytes = 4
+	if _, p = d.Process(t.Context(), strings.NewReader("{   }"), "s"); p == nil || p.Status != 413 || p.Limit != "maxSizeRequest" {
+		t.Fatal(p)
+	}
+}
+
+func TestReferenceIsolation(t *testing.T) {
+	d := Dispatcher{MaxResultBytes: 64, Handle: func(_ context.Context, c Call) (Object, *Error) {
+		switch c.Name {
+		case "A/query":
+			return Object{"ids": []any{"m1", "m2"}, "big": strings.Repeat("x", 100), "typed": []string{"t1"}}, nil
+		case "A/change":
+			// A handler owns its arguments and may alter them.
+			c.Args["ids"].([]any)[0] = "altered"
+			c.Args["nested"].(Object)["ids"].([]any)[1] = "altered"
+			return Object{}, nil
+		}
+		return Object{"seen": c.Args["ids"]}, nil
+	}}
+	req := `{"using":["urn:ietf:params:jmap:core"],"methodCalls":[
+ ["A/query",{},"q"],
+ ["A/change",{"#ids":{"resultOf":"q","name":"A/query","path":"/ids"},"#nested":{"resultOf":"q","name":"A/query","path":""}},"c"],
+ ["A/get",{"#ids":{"resultOf":"q","name":"A/query","path":"/ids"}},"g"],
+ ["A/get",{"#ids":{"resultOf":"q","name":"A/query","path":"/typed"}},"t"],
+ ["A/get",{"#ids":{"resultOf":"q","name":"A/query","path":"/big"}},"b"]]}`
+	out, p := d.Process(t.Context(), strings.NewReader(req), "s")
+	if p != nil || len(out.Responses) != 5 {
+		t.Fatal(out, p)
+	}
+	// The whole response exceeds the budget of the second call.
+	if out.Responses[1][0] != "error" || out.Responses[4][0] != "error" {
+		t.Fatal(out.Responses)
+	}
+	d.MaxResultBytes = 1024
+	out, p = d.Process(t.Context(), strings.NewReader(req), "s")
+	if p != nil || out.Responses[1][0] != "A/change" || out.Responses[4][0] != "A/get" {
+		t.Fatal(out, p)
+	}
+	b, _ := json.Marshal(out.Responses)
+	if got := string(b); strings.Contains(got, "altered") || !strings.Contains(got, `{"seen":["m1","m2"]},"g"`) || !strings.Contains(got, `{"seen":["t1"]},"t"`) {
+		t.Fatal(got)
+	}
+}
+
+func BenchmarkProcess(b *testing.B) {
+	var ids []string
+	for i := range 1000 {
+		ids = append(ids, `"M`+strings.Repeat("0", 7)+string(rune('0'+i%10))+`"`)
+	}
+	body := `{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Email/query",{"ids":[` + strings.Join(ids, ",") + `]},"q"]`
+	for i := range 8 {
+		body += `,["Email/get",{"#ids":{"resultOf":"q","name":"Email/query","path":"/ids"}},"g` + string(rune('0'+i)) + `"]`
+	}
+	body += "]}"
+	d := Dispatcher{Handle: func(_ context.Context, c Call) (Object, *Error) {
+		if c.Name == "Email/query" {
+			return Object{"ids": c.Args["ids"]}, nil
+		}
+		return Object{"list": []any{}}, nil
+	}}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(body)))
+	for b.Loop() {
+		if _, p := d.Process(context.Background(), strings.NewReader(body), "s"); p != nil {
+			b.Fatal(p)
+		}
 	}
 }

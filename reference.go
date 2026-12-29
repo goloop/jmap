@@ -7,10 +7,96 @@ import (
 	"strings"
 )
 
-func (r Response) resolve(args Object, maxBytes int64) *Error {
+// references remembers the generic JSON form of each earlier response
+// for one request, so that a batch reading one result many times decodes
+// it once.
+type references map[int]any
+
+// generic reports whether v already consists only of the types a JSON
+// decoder produces, and may therefore be walked without a round trip.
+func generic(v any) bool {
+	switch x := v.(type) {
+	case nil, string, bool, json.Number:
+		return true
+	case Object:
+		for _, item := range x {
+			if !generic(item) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, item := range x {
+			if !generic(item) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// clone copies generic JSON data, so that a later call cannot alter an
+// earlier response through its own arguments. It subtracts the encoded
+// size, without string escapes, from the remaining budget.
+func clone(v any, budget *int64) any {
+	switch x := v.(type) {
+	case string:
+		*budget -= int64(len(x)) + 2
+	case json.Number:
+		*budget -= int64(len(x))
+	case Object:
+		*budget -= 2
+		out := make(Object, len(x))
+		for k, item := range x {
+			*budget -= int64(len(k)) + 4
+			if *budget < 0 {
+				return nil
+			}
+			out[k] = clone(item, budget)
+		}
+		return out
+	case []any:
+		*budget -= 2
+		out := make([]any, len(x))
+		for i, item := range x {
+			*budget--
+			if *budget < 0 {
+				return nil
+			}
+			out[i] = clone(item, budget)
+		}
+		return out
+	default:
+		*budget -= 5
+	}
+	return v
+}
+
+func (r references) data(i int, response any, maxBytes int64) (any, bool) {
+	if data, ok := r[i]; ok {
+		return data, true
+	}
+	data := response
+	if !generic(response) {
+		b, e := json.Marshal(response)
+		if e != nil || int64(len(b)) > maxBytes {
+			return nil, false
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		if dec.Decode(&data) != nil {
+			return nil, false
+		}
+	}
+	r[i] = data
+	return data, true
+}
+
+func (r references) resolve(responses [][3]any, args Object, maxBytes int64) *Error {
 	invalid := &Error{Type: "invalidResultReference"}
 	// Iterating over a snapshot prevents a resolved value from introducing a
-	// second reference. Decode each response only once per method.
+	// second reference.
 	var keys []string
 	for k := range args {
 		if strings.HasPrefix(k, "#") {
@@ -20,7 +106,6 @@ func (r Response) resolve(args Object, maxBytes int64) *Error {
 	if len(keys) > 128 {
 		return invalid
 	}
-	cache := map[int]any{}
 	for _, k := range keys {
 		if _, conflict := args[k[1:]]; conflict {
 			return &Error{Type: "invalidArguments"}
@@ -36,25 +121,16 @@ func (r Response) resolve(args Object, maxBytes int64) *Error {
 			return invalid
 		}
 		found := false
-		for i, response := range r.Responses {
+		for i, response := range responses {
 			if response[2] != id {
 				continue
 			}
 			if response[0] != name {
 				return invalid
 			}
-			data, ok := cache[i]
+			data, ok := r.data(i, response[1], maxBytes)
 			if !ok {
-				b, e := json.Marshal(response[1])
-				if e != nil || int64(len(b)) > maxBytes {
-					return invalid
-				}
-				dec := json.NewDecoder(bytes.NewReader(b))
-				dec.UseNumber()
-				if e = dec.Decode(&data); e != nil {
-					return invalid
-				}
-				cache[i] = data
+				return invalid
 			}
 			var parts []string
 			if path != "" {
@@ -67,11 +143,10 @@ func (r Response) resolve(args Object, maxBytes int64) *Error {
 			if !ok {
 				return invalid
 			}
-			v, err := json.Marshal(value)
-			if err != nil || int64(len(v)) > maxBytes {
+			value = clone(value, &maxBytes)
+			if maxBytes < 0 {
 				return invalid
 			}
-			maxBytes -= int64(len(v))
 			args[k[1:]] = value
 			delete(args, k)
 			found = true
