@@ -100,7 +100,9 @@ type Dispatcher struct {
 	Capabilities []string
 	MaxBytes     int64
 	MaxCalls     int
-	// MaxResultBytes limits reference expansion across a single call.
+	// MaxResultBytes limits reference expansion across a single call: the
+	// values put in place of its references, not the responses they are
+	// taken from.
 	MaxResultBytes int64
 	Handle         Handler
 }
@@ -134,6 +136,7 @@ func envelope(b []byte) (request, *Problem) {
 		return req, problem("notJSON")
 	}
 	var using, methods, created, mismatch bool
+	var others map[string]struct{}
 	for dec.More() {
 		key, err := dec.Token()
 		name, isName := key.(string)
@@ -151,6 +154,14 @@ func envelope(b []byte) (request, *Problem) {
 		case "createdIds":
 			seen, into = &created, &req.Created
 		default:
+			// A name this package has no use for must still be unique.
+			if _, again := others[name]; again {
+				return req, problem("notJSON")
+			}
+			if others == nil {
+				others = map[string]struct{}{}
+			}
+			others[name] = struct{}{}
 			continue
 		}
 		if *seen {
@@ -243,8 +254,12 @@ func (d Dispatcher) Process(ctx context.Context, r io.Reader, state string) (Res
 			switch {
 			case ctx.Err() != nil:
 				issue = &Error{Type: "serverUnavailable"}
-			case call.Name == "Core/echo" && core:
-				args = call.Args
+			case call.Name == "Core/echo":
+				// Without the core capability the method does not exist
+				// for this request and the handler is not asked.
+				if core {
+					args = call.Args
+				}
 			case d.Handle != nil:
 				args, issue = d.Handle(ctx, call)
 			}

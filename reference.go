@@ -38,7 +38,8 @@ func generic(v any) bool {
 
 // clone copies generic JSON data, so that a later call cannot alter an
 // earlier response through its own arguments. It subtracts the encoded
-// size, without string escapes, from the remaining budget.
+// size, without string escapes, from the remaining budget. A nil object or
+// list encodes as null and is copied as null, not as an empty container.
 func clone(v any, budget *int64) any {
 	switch x := v.(type) {
 	case string:
@@ -46,6 +47,10 @@ func clone(v any, budget *int64) any {
 	case json.Number:
 		*budget -= int64(len(x))
 	case Object:
+		if x == nil {
+			*budget -= 4
+			return nil
+		}
 		*budget -= 2
 		out := make(Object, len(x))
 		for k, item := range x {
@@ -57,6 +62,10 @@ func clone(v any, budget *int64) any {
 		}
 		return out
 	case []any:
+		if x == nil {
+			*budget -= 4
+			return nil
+		}
 		*budget -= 2
 		out := make([]any, len(x))
 		for i, item := range x {
@@ -67,20 +76,25 @@ func clone(v any, budget *int64) any {
 			out[i] = clone(item, budget)
 		}
 		return out
+	case nil:
+		*budget -= 4
 	default:
 		*budget -= 5
 	}
 	return v
 }
 
-func (r references) data(i int, response any, maxBytes int64) (any, bool) {
+// data returns the generic form of an earlier response. The response is
+// the handler's own and is encoded in full for the reply anyway, so its
+// size is not charged to the expansion budget: only the referenced value is.
+func (r references) data(i int, response any) (any, bool) {
 	if data, ok := r[i]; ok {
 		return data, true
 	}
 	data := response
 	if !generic(response) {
 		b, e := json.Marshal(response)
-		if e != nil || int64(len(b)) > maxBytes {
+		if e != nil {
 			return nil, false
 		}
 		dec := json.NewDecoder(bytes.NewReader(b))
@@ -128,7 +142,7 @@ func (r references) resolve(responses [][3]any, args Object, maxBytes int64) *Er
 			if response[0] != name {
 				return invalid
 			}
-			data, ok := r.data(i, response[1], maxBytes)
+			data, ok := r.data(i, response[1])
 			if !ok {
 				return invalid
 			}
@@ -166,6 +180,9 @@ func pointer(v any, parts []string) (any, bool) {
 	p := parts[0]
 	switch o := v.(type) {
 	case Object:
+		if o == nil {
+			return nil, false
+		}
 		for i := 0; i < len(p); i++ {
 			if p[i] == '~' {
 				i++
@@ -181,6 +198,9 @@ func pointer(v any, parts []string) (any, bool) {
 		}
 		return pointer(x, parts[1:])
 	case []any:
+		if o == nil {
+			return nil, false
+		}
 		if p == "*" {
 			values := []any{}
 			for _, item := range o {
@@ -188,7 +208,7 @@ func pointer(v any, parts []string) (any, bool) {
 				if !ok {
 					return nil, false
 				}
-				if list, ok := x.([]any); ok {
+				if list, ok := x.([]any); ok && list != nil {
 					values = append(values, list...)
 				} else {
 					values = append(values, x)

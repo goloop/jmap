@@ -105,6 +105,7 @@ func TestEnvelope(t *testing.T) {
 	problems := map[string]string{
 		`{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["Core/echo",{},"a"]],"methodCalls":[]}`: "notJSON",
 		`{"using":["urn:ietf:params:jmap:core"],"using":[],"methodCalls":[]}`:                           "notJSON",
+		`{"using":[],"methodCalls":[],"x":1,"x":2}`:                                                     "notJSON",
 		`{"using":[],"methodCalls":[]} {}`:                                                              "notJSON",
 		`{"using":[],"methodCalls":[],}`:                                                                "notJSON",
 		`{"using":[] "methodCalls":[]}`:                                                                 "notJSON",
@@ -123,9 +124,10 @@ func TestEnvelope(t *testing.T) {
 			t.Fatalf("%s: %+v", body, p)
 		}
 	}
-	// The core capability is optional. Only its own method depends on it.
+	// The core capability is optional. Only its own method depends on it,
+	// and without the capability the handler is not asked about it.
 	out, p := d.Process(t.Context(), strings.NewReader(` { "using" : ["urn:ietf:params:jmap:mail"] , "other" : {"x":[1]} , "methodCalls" : [ [ "Email/get" , {} , "a" ] , ["Core/echo",{},"b"] ] } `), "s")
-	if p != nil || len(out.Responses) != 2 || out.Responses[0][0] != "Email/get" || out.Responses[1][0] != "error" || called != 2 {
+	if p != nil || len(out.Responses) != 2 || out.Responses[0][0] != "Email/get" || out.Responses[1][0] != "error" || out.Responses[1][1].(*Error).Type != "unknownMethod" || called != 1 {
 		t.Fatal(out, p)
 	}
 	d.MaxBytes = 4
@@ -193,6 +195,59 @@ func BenchmarkProcess(b *testing.B) {
 	for b.Loop() {
 		if _, p := d.Process(context.Background(), strings.NewReader(body), "s"); p != nil {
 			b.Fatal(p)
+		}
+	}
+}
+
+// A referenced null stays null, whatever Go value the handler used for it.
+func TestReferenceKeepsNull(t *testing.T) {
+	d := Dispatcher{Handle: func(_ context.Context, c Call) (Object, *Error) {
+		if c.Name == "A/get" {
+			return Object{"x": []any(nil), "y": Object(nil), "z": nil, "e": []any{}, "o": Object{},
+				"list": []any{Object{"v": []any(nil)}, Object{"v": []any{"a"}}}}, nil
+		}
+		return nil, nil
+	}}
+	req := `{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["A/get",{},"a"],
+ ["Core/echo",{"#x":{"resultOf":"a","name":"A/get","path":"/x"},"#y":{"resultOf":"a","name":"A/get","path":"/y"},
+  "#z":{"resultOf":"a","name":"A/get","path":"/z"},"#e":{"resultOf":"a","name":"A/get","path":"/e"},
+  "#o":{"resultOf":"a","name":"A/get","path":"/o"},"#all":{"resultOf":"a","name":"A/get","path":"/list/*/v"}},"b"],
+ ["Core/echo",{"#x":{"resultOf":"a","name":"A/get","path":"/x/*"}},"c"],
+ ["Core/echo",{"#y":{"resultOf":"a","name":"A/get","path":"/y/k"}},"d"]]}`
+	out, p := d.Process(t.Context(), strings.NewReader(req), "s")
+	if p != nil || len(out.Responses) != 4 {
+		t.Fatal(out, p)
+	}
+	b, _ := json.Marshal(out.Responses[1][1])
+	if got, want := string(b), `{"all":[null,"a"],"e":[],"o":{},"x":null,"y":null,"z":null}`; got != want {
+		t.Fatalf("%s, want %s", got, want)
+	}
+	// Nothing can be reached through a null.
+	if out.Responses[2][0] != "error" || out.Responses[3][0] != "error" {
+		t.Fatal(out.Responses)
+	}
+}
+
+// The budget counts the values put in place of references. It depends on
+// neither the Go types of a response nor the order the references are taken.
+func TestReferenceBudgetIsStable(t *testing.T) {
+	for _, list := range []any{[]any{"id"}, []string{"id"}} {
+		d := Dispatcher{MaxResultBytes: 64, Handle: func(_ context.Context, c Call) (Object, *Error) {
+			switch c.Name {
+			case "A/one":
+				return Object{"v": "12345678"}, nil
+			case "A/two":
+				return Object{"v": list, "extra": strings.Repeat("x", 80)}, nil
+			}
+			return nil, nil
+		}}
+		req := `{"using":["urn:ietf:params:jmap:core"],"methodCalls":[["A/one",{},"1"],["A/two",{},"2"],
+ ["Core/echo",{"#first":{"resultOf":"1","name":"A/one","path":"/v"},"#second":{"resultOf":"2","name":"A/two","path":"/v"}},"e"]]}`
+		for i := 0; i < 200; i++ {
+			out, p := d.Process(t.Context(), strings.NewReader(req), "s")
+			if p != nil || len(out.Responses) != 3 || out.Responses[2][0] != "Core/echo" {
+				t.Fatalf("%T, run %d: %v %v", list, i, out, p)
+			}
 		}
 	}
 }

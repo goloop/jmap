@@ -70,7 +70,9 @@ capabilities. Bound read and response costs across the whole batch.
 
 By default the request is limited to 1 MiB and 16 calls. Keep responses and
 property sets bounded in the handler. MaxResultBytes covers reference
-expansion per call, counted on the encoded size without string escapes. This package implements the request layer of RFC 8620.
+expansion per call: the values put in place of its references, counted on
+the encoded size without string escapes. The responses they are taken from
+are not counted. This package implements the request layer of RFC 8620.
 Storage, the session resource, push delivery, files and mail methods belong to the
 application.
 
